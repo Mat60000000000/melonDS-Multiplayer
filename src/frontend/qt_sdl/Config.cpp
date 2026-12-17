@@ -77,6 +77,7 @@ DefaultList<int> DefaultInts =
     {"Netplay.Port", 7090},
     {"Netplay.Delay", 0},
     {"Netplay.MaxPlayers", 4},
+    {"Netplay.MicSensitivity", 70},
 };
 
 RangeList IntRanges =
@@ -96,6 +97,7 @@ RangeList IntRanges =
     {"Instance*.Window*.ScreenAspectBot", {0, AspectRatiosNum-1}},
     {"MP.AudioMode", {0, 2}},
     {"LAN.HostNumPlayers", {2, 16}},
+    {"Netplay.MicSensitivity", {0, 100}},
 };
 
 DefaultList<bool> DefaultBools =
@@ -117,6 +119,7 @@ DefaultList<bool> DefaultBools =
 #endif
     {"DSi.DSP.HLE", true},
     {"Netplay.Public", true},
+    {"Netplay.RealMic", false},
 };
 
 DefaultList<std::string> DefaultStrings =

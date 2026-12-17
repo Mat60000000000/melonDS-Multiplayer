@@ -93,6 +93,11 @@ void EmuInstance::audioDeInit()
     micClose();
     micStarted = false;
 
+    {
+        std::lock_guard<std::mutex> lk(netMicLock);
+        netMicMonitorCloseLocked();
+    }
+
     if (audioSyncCond) SDL_DestroyCond(audioSyncCond);
     audioSyncCond = nullptr;
 
@@ -317,6 +322,142 @@ void EmuInstance::micStop()
     micStarted = false;
 }
 
+// --- NETPLAY REAL MICROPHONE --------------------------------------------------
+// In a netplay session every PC must feed the emulated DS the exact same mic data,
+// so the emulated mic is always the shared "blow" sample, switched on/off by a 1-bit
+// flag that is synced between players. The real microphone is only read locally,
+// to raise that flag (like the mic hotkey does) when the input is loud enough.
+
+void EmuInstance::netMicLoadSettings()
+{
+    bool wanted = globalCfg.GetBool("Netplay.RealMic");
+    int sens = globalCfg.GetInt("Netplay.MicSensitivity");
+    std::string dev = globalCfg.GetString("Mic.Device");
+
+    std::lock_guard<std::mutex> lk(netMicLock);
+    netMicWanted = wanted;
+    netMicSens = sens;
+    netMicDeviceCfg = dev;
+}
+
+void EmuInstance::netMicMonitorCallback(void* data, Uint8* stream, int len)
+{
+    EmuInstance* inst = (EmuInstance*)data;
+    const s16* samples = (const s16*)stream;
+    const int count = len / (int)sizeof(s16);
+
+    int peak = 0;
+    for (int i = 0; i < count; i++)
+    {
+        int v = samples[i];
+        if (v < 0) v = -v;
+        if (v > peak) peak = v;
+    }
+
+    inst->netMicLevel.store(peak);
+
+    int prev = inst->netMicPeak.load();
+    while (peak > prev && !inst->netMicPeak.compare_exchange_weak(prev, peak)) {}
+}
+
+void EmuInstance::netMicMonitorOpenLocked()
+{
+    if (netMicDev) return;
+
+    netMicRetry = 120; // if opening fails, try again in about 2 seconds
+    if (SDL_GetNumAudioDevices(1) == 0)
+        return;
+
+    SDL_AudioSpec want, got;
+    memset(&want, 0, sizeof(want));
+    want.freq = 48000;
+    want.format = AUDIO_S16LSB;
+    want.channels = 1;
+    want.samples = 512;
+    want.callback = netMicMonitorCallback;
+    want.userdata = this;
+
+    const char* name = netMicDeviceCfg.empty() ? nullptr : netMicDeviceCfg.c_str();
+    netMicDev = SDL_OpenAudioDevice(name, 1, &want, &got, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+    if (!netMicDev)
+    {
+        Platform::Log(Platform::LogLevel::Error, "Netplay mic init failed: %s\n", SDL_GetError());
+        return;
+    }
+
+    netMicDeviceOpen = netMicDeviceCfg;
+    netMicPeak = 0;
+    netMicLevel = 0;
+    netMicHold = 0;
+    Platform::Log(Platform::LogLevel::Info, "Netplay mic opened (%s)\n", name ? name : "default device");
+    SDL_PauseAudioDevice(netMicDev, 0);
+}
+
+void EmuInstance::netMicMonitorCloseLocked()
+{
+    // SDL_CloseAudioDevice waits for the callback to finish; the callback never takes netMicLock
+    if (netMicDev)
+        SDL_CloseAudioDevice(netMicDev);
+
+    netMicDev = 0;
+    netMicDeviceOpen.clear();
+    netMicPeak = 0;
+    netMicLevel = 0;
+    netMicHold = 0;
+}
+
+void EmuInstance::netMicSetPreview(bool on)
+{
+    std::lock_guard<std::mutex> lk(netMicLock);
+    netMicPreview = on;
+}
+
+// Called once per emulated frame by the emulation thread (local player's instance only).
+// Returns true when the real microphone should raise the synced "mic" flag.
+bool EmuInstance::netMicMonitorPoll()
+{
+    std::lock_guard<std::mutex> lk(netMicLock);
+
+    if (netMicWanted || netMicPreview)
+    {
+        if (netMicDev && netMicDeviceOpen != netMicDeviceCfg)
+            netMicMonitorCloseLocked(); // another device was picked in the settings
+
+        if (!netMicDev)
+        {
+            if (netMicRetry > 0) netMicRetry--;
+            else netMicMonitorOpenLocked();
+        }
+    }
+    else if (netMicDev)
+    {
+        netMicMonitorCloseLocked();
+    }
+
+    if (!netMicDev || !netMicWanted)
+    {
+        netMicHold = 0;
+        netMicPeak = 0;
+        return false;
+    }
+
+    // sensitivity 0..100 -> trigger level 30000..1000 (out of 32768)
+    const int threshold = 30000 - netMicSens * 290;
+    const int peak = netMicPeak.exchange(0);
+
+    if (peak >= threshold)
+    {
+        netMicHold = 3; // keep the flag up for a few frames after the last loud sample
+        return true;
+    }
+    if (netMicHold > 0)
+    {
+        netMicHold--;
+        return true;
+    }
+    return false;
+}
+
 void EmuInstance::micLoadWav(const std::string& name)
 {
     SDL_AudioSpec format;
@@ -414,6 +555,8 @@ void EmuInstance::setupMicInputData()
     }
 
     micBufferReadPos = 0;
+
+    netMicLoadSettings();
 }
 
 int EmuInstance::micReadInput(s16* data, int maxlength)

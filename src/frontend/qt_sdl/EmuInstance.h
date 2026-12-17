@@ -20,6 +20,9 @@
 #define EMUINSTANCE_H
 
 #include <SDL2/SDL.h>
+#include <atomic>
+#include <mutex>
+#include <string>
 
 #include "Platform.h"
 #include "main.h"
@@ -99,6 +102,11 @@ public:
     void saveEnabledWindows();
 
     Config::Table& getGlobalConfig() { return globalCfg; }
+
+    // Netplay: the player's real microphone can raise the synced 1-bit "mic" flag (see EmuInstanceAudio.cpp)
+    bool netMicMonitorPoll();
+    void netMicSetPreview(bool on);
+    int getNetMicLevel() const { return netMicLevel.load(); }
     Config::Table& getLocalConfig() { return localCfg; }
 
     void broadcastCommand(int cmd, QVariant param = QVariant());
@@ -321,6 +329,23 @@ private:
     int mpAudioMode;
 
     bool micStarted;
+
+    // Netplay real-microphone trigger (local only; nothing but the 1-bit flag is ever synced)
+    void netMicLoadSettings();
+    void netMicMonitorOpenLocked();
+    void netMicMonitorCloseLocked();
+    static void netMicMonitorCallback(void* data, Uint8* stream, int len);
+    std::mutex netMicLock;
+    bool netMicWanted = false;
+    bool netMicPreview = false;
+    int netMicSens = 70;
+    std::string netMicDeviceCfg;
+    std::string netMicDeviceOpen;
+    SDL_AudioDeviceID netMicDev = 0;
+    int netMicHold = 0;
+    int netMicRetry = 0;
+    std::atomic<int> netMicPeak{0};
+    std::atomic<int> netMicLevel{0};
 
     SDL_AudioDeviceID micDevice;
     int micFreq;

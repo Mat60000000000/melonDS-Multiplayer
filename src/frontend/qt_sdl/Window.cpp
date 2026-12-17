@@ -829,7 +829,8 @@ MainWindow::MainWindow(int id, EmuInstance* inst, QWidget* parent) :
         if (emuInstance->instanceID > 0)
         {
             actEmuSettings->setEnabled(false);
-            actVideoSettings->setEnabled(false);
+            // Multiplayer fork patch: let every player open Video settings during a NetSync session
+            actVideoSettings->setEnabled(NetSync::Configured());
             actMPSettings->setEnabled(false);
             actWifiSettings->setEnabled(false);
             actInterfaceSettings->setEnabled(false);

@@ -277,6 +277,11 @@ void EmuThread::run()
                 // Master co-scheduler: gather inputs for all instances and apply them
                 int nplayers = NetSync::NumPlayers();
                 int myslot = NetSync::LocalSlot();
+
+                // Real microphone (local only): a loud enough input raises the same synced flag as the mic key
+                if (emuInstance->netMicMonitorPoll())
+                    frameMic = true;
+
                 for (int i = 0; i < nplayers; i++)
                 {
                     u32 k = (i == myslot) ? frameKeys : 0xFFF;
