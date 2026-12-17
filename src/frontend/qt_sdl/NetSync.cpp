@@ -2945,7 +2945,7 @@ void Stop()
 
 // ---------- per-frame ----------
 
-void FrameInput(int inst, u32 frame, u32& keymask, bool& touching, u16& tx, u16& ty, bool& mic)
+void FrameInput(int inst, u32 frame, u32& keymask, bool& touching, u16& tx, u16& ty, u8& micLevel)
 {
     if (!Active()) return;
     if (inst < 0 || inst >= gNumPlayers) return;
@@ -2971,7 +2971,8 @@ void FrameInput(int inst, u32 frame, u32& keymask, bool& touching, u16& tx, u16&
         // our own input is scheduled <delay> frames in the future, on every PC
         u32 target = frame + gDelay;
         u16 key = (u16)(keymask & 0xFFF);
-        u8 touch = (touching ? 1 : 0) | (mic ? 2 : 0);
+        if (micLevel > 15) micLevel = 15;
+        u8 touch = (touching ? 1 : 0) | (micLevel ? 2 : 0) | (u8)(micLevel << 2);
         StoreInput(inst, target, key, touch, tx, ty);
         BroadcastInputBatch(inst, target, nullptr, false);
     }
@@ -2987,7 +2988,8 @@ void FrameInput(int inst, u32 frame, u32& keymask, bool& touching, u16& tx, u16&
         {
             keymask = r.Key;
             touching = (r.Touch & 1) != 0;
-            mic = (r.Touch & 2) != 0;
+            micLevel = (r.Touch >> 2) & 15;
+            if ((r.Touch & 2) && micLevel == 0) micLevel = 15; // old 1-bit mic flag
             tx = r.X; ty = r.Y;
             r.Valid = 0;
             {
@@ -3016,7 +3018,7 @@ void FrameInput(int inst, u32 frame, u32& keymask, bool& touching, u16& tx, u16&
         if (gPeerLost)
         {
             // keep running with neutral input so the user can still close the window
-            keymask = 0xFFF; touching = false; mic = false;
+            keymask = 0xFFF; touching = false; micLevel = 0;
             return;
         }
         gInCV.wait_for(lk, std::chrono::milliseconds(10));

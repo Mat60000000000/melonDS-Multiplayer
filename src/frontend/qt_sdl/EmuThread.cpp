@@ -269,7 +269,7 @@ void EmuThread::run()
             // process input and hotkeys
             u32 frameKeys = emuInstance->inputMask;
             bool frameTouching = emuInstance->isTouching;
-            bool frameMic = emuInstance->hotkeyDown(HK_Mic);
+            u8 frameMic = emuInstance->hotkeyDown(HK_Mic) ? 15 : 0;
             u16 frameTouchX = emuInstance->touchX, frameTouchY = emuInstance->touchY;
 
             if (NetSync::Active())
@@ -278,15 +278,14 @@ void EmuThread::run()
                 int nplayers = NetSync::NumPlayers();
                 int myslot = NetSync::LocalSlot();
 
-                // Real microphone (local only): a loud enough input raises the same synced flag as the mic key
-                if (emuInstance->netMicMonitorPoll())
-                    frameMic = true;
+                // Real microphone (local only): its strength (0..15) is synced like the mic key (which is full strength)
+                frameMic = std::max<int>(frameMic, emuInstance->netMicMonitorPoll());
 
                 for (int i = 0; i < nplayers; i++)
                 {
                     u32 k = (i == myslot) ? frameKeys : 0xFFF;
                     bool t = (i == myslot) ? frameTouching : false;
-                    bool m = (i == myslot) ? frameMic : false;
+                    u8 m = (i == myslot) ? frameMic : 0;
                     u16 tx = (i == myslot) ? frameTouchX : 0;
                     u16 ty = (i == myslot) ? frameTouchY : 0;
 

@@ -103,8 +103,9 @@ public:
 
     Config::Table& getGlobalConfig() { return globalCfg; }
 
-    // Netplay: the player's real microphone can raise the synced 1-bit "mic" flag (see EmuInstanceAudio.cpp)
-    bool netMicMonitorPoll();
+    // Netplay: the player's real microphone sets the strength of the shared "blow" sample (see EmuInstanceAudio.cpp)
+    int netMicMonitorPoll(); // 0..15
+    static int netMicLevelFromPeak(int peak, int gain); // 0..15
     void netMicSetPreview(bool on);
     int getNetMicLevel() const { return netMicLevel.load(); }
     Config::Table& getLocalConfig() { return localCfg; }
@@ -342,7 +343,7 @@ private:
     std::string netMicDeviceCfg;
     std::string netMicDeviceOpen;
     SDL_AudioDeviceID netMicDev = 0;
-    int netMicHold = 0;
+    int netMicEnv = 0;
     int netMicRetry = 0;
     std::atomic<int> netMicPeak{0};
     std::atomic<int> netMicLevel{0};
@@ -396,7 +397,7 @@ private:
     melonDS::u32 inputMask;
 
     bool isTouching;
-    std::atomic<bool> netMic{false};
+    std::atomic<int> netMic{0}; // synced strength of the emulated mic, 0..15
     melonDS::u16 touchX, touchY;
 
     friend class EmuThread;

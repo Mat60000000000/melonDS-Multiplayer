@@ -77,7 +77,7 @@ DefaultList<int> DefaultInts =
     {"Netplay.Port", 7090},
     {"Netplay.Delay", 0},
     {"Netplay.MaxPlayers", 4},
-    {"Netplay.MicSensitivity", 70},
+    {"Netplay.MicGain", 50},
 };
 
 RangeList IntRanges =
@@ -97,7 +97,7 @@ RangeList IntRanges =
     {"Instance*.Window*.ScreenAspectBot", {0, AspectRatiosNum-1}},
     {"MP.AudioMode", {0, 2}},
     {"LAN.HostNumPlayers", {2, 16}},
-    {"Netplay.MicSensitivity", {0, 100}},
+    {"Netplay.MicGain", {0, 100}},
 };
 
 DefaultList<bool> DefaultBools =

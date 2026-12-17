@@ -68,7 +68,8 @@ std::string PlayerRomName(int slot);
 
 // Called by the master co-scheduler once per frame per instance, before running the frame.
 // Blocks until the inputs for (inst, frame) are known.
-void FrameInput(int inst, melonDS::u32 frame, melonDS::u32& keymask, bool& touching, melonDS::u16& tx, melonDS::u16& ty, bool& mic);
+// micLevel: strength 0..15 of the emulated DS microphone (0 = silence, 15 = full blow). It travels in bits 2..5 of the touch byte.
+void FrameInput(int inst, melonDS::u32 frame, melonDS::u32& keymask, bool& touching, melonDS::u16& tx, melonDS::u16& ty, melonDS::u8& micLevel);
 
 // Desync detection: hash of main RAM at a given frame.
 void ReportRAMHash(int inst, melonDS::u32 frame, melonDS::u32 hash);

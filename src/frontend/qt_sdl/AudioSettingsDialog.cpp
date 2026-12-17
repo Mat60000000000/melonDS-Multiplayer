@@ -17,7 +17,9 @@
 */
 
 #include <SDL2/SDL.h>
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -165,8 +167,8 @@ AudioSettingsDialog::AudioSettingsDialog(QWidget* parent) : QDialog(parent), ui(
             QSlider* slSens = new QSlider(Qt::Horizontal, ui->groupBox_2);
             slSens->setObjectName("slNetMicSens");
             slSens->setRange(0, 100);
-            slSens->setValue(cfg.GetInt("Netplay.MicSensitivity"));
-            slSens->setToolTip("Higher = a quieter sound is enough to trigger the mic.");
+            slSens->setValue(cfg.GetInt("Netplay.MicGain"));
+            slSens->setToolTip("Higher = a quieter sound already gives a strong blow in the game.");
 
             QProgressBar* barLevel = new QProgressBar(ui->groupBox_2);
             barLevel->setRange(0, 100);
@@ -176,19 +178,21 @@ AudioSettingsDialog::AudioSettingsDialog(QWidget* parent) : QDialog(parent), ui(
 
             grid->addWidget(new QLabel("Sensitivity:", ui->groupBox_2), 4, 0);
             grid->addWidget(slSens, 4, 1, 1, 2);
-            grid->addWidget(new QLabel("Input level:", ui->groupBox_2), 5, 0);
+            grid->addWidget(new QLabel("Blow strength:", ui->groupBox_2), 5, 0);
             grid->addWidget(barLevel, 5, 1, 1, 2);
 
             // live level meter, to tune the sensitivity (needs the game to be running)
             emuInstance->netMicSetPreview(true);
             QTimer* timer = new QTimer(this);
-            connect(timer, &QTimer::timeout, this, [this, slSens, barLevel]()
+            auto env = std::make_shared<int>(0);
+            connect(timer, &QTimer::timeout, this, [this, slSens, barLevel, env]()
             {
-                int level = emuInstance->getNetMicLevel();
-                int threshold = 30000 - slSens->value() * 290;
-                int pct = (int)std::lround(100.0 * std::sqrt((double)level / 32768.0));
-                barLevel->setValue(std::min(100, std::max(0, pct)));
-                barLevel->setFormat((level >= threshold && ui->rbMicExternal->isChecked()) ? "MIC ON" : "");
+                // same fast-attack / slow-release smoothing as the game side, then the same 0..15 conversion
+                *env = std::max(emuInstance->getNetMicLevel(), *env * 70 / 100);
+                int strength = EmuInstance::netMicLevelFromPeak(*env, slSens->value());
+                if (!ui->rbMicExternal->isChecked()) strength = 0;
+                barLevel->setValue(strength * 100 / 15);
+                barLevel->setFormat(strength > 0 ? QString("%1 / 15").arg(strength) : QString());
             });
             timer->start(50);
         }
@@ -233,7 +237,7 @@ void AudioSettingsDialog::on_AudioSettingsDialog_accepted()
         // never touch Mic.InputType in netplay: it must stay identical on every PC
         cfg.SetBool("Netplay.RealMic", grpMicMode->checkedId() == micInputType_External);
         if (QSlider* slSens = findChild<QSlider*>("slNetMicSens"))
-            cfg.SetInt("Netplay.MicSensitivity", slSens->value());
+            cfg.SetInt("Netplay.MicGain", slSens->value());
     }
     else
     {

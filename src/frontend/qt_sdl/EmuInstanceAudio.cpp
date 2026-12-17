@@ -16,6 +16,9 @@
     with melonDS. If not, see http://www.gnu.org/licenses/.
 */
 
+#include <algorithm>
+#include <cmath>
+
 #include "Config.h"
 #include "NDS.h"
 #include "SPU.h"
@@ -331,7 +334,7 @@ void EmuInstance::micStop()
 void EmuInstance::netMicLoadSettings()
 {
     bool wanted = globalCfg.GetBool("Netplay.RealMic");
-    int sens = globalCfg.GetInt("Netplay.MicSensitivity");
+    int sens = globalCfg.GetInt("Netplay.MicGain");
     std::string dev = globalCfg.GetString("Mic.Device");
 
     std::lock_guard<std::mutex> lk(netMicLock);
@@ -388,7 +391,7 @@ void EmuInstance::netMicMonitorOpenLocked()
     netMicDeviceOpen = netMicDeviceCfg;
     netMicPeak = 0;
     netMicLevel = 0;
-    netMicHold = 0;
+    netMicEnv = 0;
     Platform::Log(Platform::LogLevel::Info, "Netplay mic opened (%s)\n", name ? name : "default device");
     SDL_PauseAudioDevice(netMicDev, 0);
 }
@@ -403,7 +406,7 @@ void EmuInstance::netMicMonitorCloseLocked()
     netMicDeviceOpen.clear();
     netMicPeak = 0;
     netMicLevel = 0;
-    netMicHold = 0;
+    netMicEnv = 0;
 }
 
 void EmuInstance::netMicSetPreview(bool on)
@@ -412,9 +415,26 @@ void EmuInstance::netMicSetPreview(bool on)
     netMicPreview = on;
 }
 
+// Converts a microphone peak (0..32768) to a strength 0..15, for a gain setting 0..100.
+// A higher gain means a quieter sound already gives a strong blow.
+int EmuInstance::netMicLevelFromPeak(int peak, int gain)
+{
+    if (gain < 0) gain = 0;
+    if (gain > 100) gain = 100;
+
+    // sound level that gives the maximum strength: 30000 (gain 0) .. 1200 (gain 100)
+    const double ceiling = 30000.0 * std::pow(0.04, gain / 100.0);
+    const double gate = ceiling * 0.10; // below this, it is background noise
+    if (peak <= gate) return 0;
+
+    double x = (peak - gate) / (ceiling - gate);
+    if (x > 1.0) x = 1.0;
+    return (int)std::lround(x * 15.0);
+}
+
 // Called once per emulated frame by the emulation thread (local player's instance only).
-// Returns true when the real microphone should raise the synced "mic" flag.
-bool EmuInstance::netMicMonitorPoll()
+// Returns the strength 0..15 that the real microphone gives to the shared "mic" input.
+int EmuInstance::netMicMonitorPoll()
 {
     std::lock_guard<std::mutex> lk(netMicLock);
 
@@ -436,26 +456,16 @@ bool EmuInstance::netMicMonitorPoll()
 
     if (!netMicDev || !netMicWanted)
     {
-        netMicHold = 0;
+        netMicEnv = 0;
         netMicPeak = 0;
-        return false;
+        return 0;
     }
 
-    // sensitivity 0..100 -> trigger level 30000..1000 (out of 32768)
-    const int threshold = 30000 - netMicSens * 290;
+    // fast attack, slow release: keeps the strength steady while blowing
     const int peak = netMicPeak.exchange(0);
+    netMicEnv = std::max(peak, netMicEnv * 85 / 100);
 
-    if (peak >= threshold)
-    {
-        netMicHold = 3; // keep the flag up for a few frames after the last loud sample
-        return true;
-    }
-    if (netMicHold > 0)
-    {
-        netMicHold--;
-        return true;
-    }
-    return false;
+    return netMicLevelFromPeak(netMicEnv, netMicSens);
 }
 
 void EmuInstance::micLoadWav(const std::string& name)
@@ -565,7 +575,8 @@ int EmuInstance::micReadInput(s16* data, int maxlength)
     if ((type == micInputType_External) && (micExtBufferCount == 0))
         return 0;
 
-    bool cmd = NetSync::Active() ? netMic.load() : hotkeyDown(HK_Mic);
+    const int micStrength = NetSync::Active() ? netMic.load() : (hotkeyDown(HK_Mic) ? 15 : 0);
+    bool cmd = micStrength > 0;
 
     if ((!micBuffer) ||
         ((type != micInputType_External) && (!cmd)))
@@ -583,6 +594,7 @@ int EmuInstance::micReadInput(s16* data, int maxlength)
     if (type == micInputType_External)
         SDL_LockMutex(micLock);
 
+    s16* outStart = data;
     int readlength = 0;
     while (readlength < maxlength)
     {
@@ -612,6 +624,13 @@ int EmuInstance::micReadInput(s16* data, int maxlength)
 
     if (type == micInputType_External)
         SDL_UnlockMutex(micLock);
+
+    // the same integer scaling runs on every PC, so the emulated mic stays identical everywhere
+    if (type != micInputType_External && micStrength < 15)
+    {
+        for (int i = 0; i < readlength; i++)
+            outStart[i] = (s16)(((int)outStart[i] * micStrength) / 15);
+    }
 
     return readlength;
 }
